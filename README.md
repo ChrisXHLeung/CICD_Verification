@@ -1,7 +1,5 @@
 # CICD_Verification
 
-[![GitHub Workflow Status](https://img.shields.io/github/actions/workflow/status/yourusername/CICD_Verification/main.yml?branch=main)](https://github.com/yourusername/CICD_Verification/actions)
-
 This repository serves as an **example** of a secure CI/CD pipeline using **GitHub Actions**, focused on enforcing code quality and software supply chain security. It demonstrates how to integrate automated code review, quality gates, build packaging, and container image security scanning to prevent vulnerable or low-quality code from progressing to production.
 ![](https://raw.githubusercontent.com/ChrisXHLeung/instuction/refs/heads/main/CICD_architecture.png)
 
