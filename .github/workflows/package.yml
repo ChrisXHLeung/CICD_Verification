@@ -1,0 +1,44 @@
+name: 2. Package the contaner images
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - dev
+
+jobs:
+  setup-env:
+    runs-on: Home
+
+    steps:
+      - name: Ensure runner user
+        run: whoami
+
+      - name: Prepare Code Environment
+        run: |
+          rm -rf /data/codePackage && mkdir -p /data/codePackage
+          find /data/codePackage -mindepth 1 -delete
+          
+          REPO_COMMAND=$(cat .github/workflows/repo.txt)
+          
+          echo "#!/bin/bash" > /tmp/askpass.sh
+          echo "echo '${{ secrets.SSH_KEY_PASSPHRASE }}'" >> /tmp/askpass.sh
+          chmod +x /tmp/askpass.sh
+          export SSH_ASKPASS=/tmp/askpass.sh
+          export DISPLAY=:0
+          
+          eval $(ssh-agent -s)
+          setsid ssh-add $HOME/.ssh/id_ed25519 < /dev/null
+          
+          cd /data/codePackage
+          $REPO_COMMAND .
+          rm /tmp/askpass.sh
+
+      - name: Build Docker Image
+        run: |
+          ProjectName=$(basename $(git -C /data/codePackage remote get-url origin) .git)
+          cd /data/codePackage/
+          IMAGE_TAG=dev-$(date +%Y%m%d-%H%M%S)
+          echo "Building  Docker image: $IMAGE_TAG"
+          docker build -t $ProjectName:$IMAGE_TAG -f Dockerfile .
+          echo $ProjectName:$IMAGE_TAG > /data/docker_image_tags.txt

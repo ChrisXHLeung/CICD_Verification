@@ -1,0 +1,51 @@
+name: 1. SonarQube Code Audit
+
+on:
+  workflow_dispatch:
+
+jobs:
+  sonarqube-audit:
+    runs-on: Home
+
+    steps:
+      - name: Checkout main repository
+        uses: actions/checkout@v4
+
+      - name: Prepare Code Environment
+        run: |
+          mkdir -p /data/codeCheck
+          find /data/codeCheck -mindepth 1 -delete
+          
+          REPO_COMMAND=$(cat .github/workflows/repo.txt)
+          
+          echo "#!/bin/bash" > /tmp/askpass.sh
+          echo "echo '${{ secrets.SSH_KEY_PASSPHRASE }}'" >> /tmp/askpass.sh
+          chmod +x /tmp/askpass.sh
+          export SSH_ASKPASS=/tmp/askpass.sh
+          export DISPLAY=:0
+          
+          eval $(ssh-agent -s)
+          setsid ssh-add $HOME/.ssh/id_ed25519 < /dev/null
+          
+          cd /data/codeCheck
+          $REPO_COMMAND .
+          rm /tmp/askpass.sh
+
+      - name: Run SonarQube Scanner
+        env:
+          SONAR_URL: ${{ secrets.SONAR_HOST_URL }}
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+        run: |
+          docker run --rm \
+            --name sonar_scanner_client \
+            --add-host=host.docker.internal:host-gateway \
+            --memory="2g" \
+            -v "/data/codeCheck:/usr/src" \
+            sonarsource/sonar-scanner-cli \
+            -Dsonar.host.url="$SONAR_URL" \
+            -Dsonar.token="$SONAR_TOKEN" \
+            -Dsonar.projectKey=private_project_audit \
+            -Dsonar.sources=. \
+            -Dsonar.sourceEncoding=UTF-8 \
+            -Dsonar.qualitygate.wait=true \
+            -Dsonar.qualitygate.timeout=300

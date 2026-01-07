@@ -1,0 +1,107 @@
+name: 3. Docker Image Security Scan
+
+on:
+  workflow_dispatch:
+
+jobs:
+  trivy-scan:
+    runs-on: Home
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Prepare audit directories
+        run: |
+          AUDIT_BASE="/data/trivy-audit-reports"
+          RUN_ID=$(date +%Y%m%d-%H%M%S)
+          REPORT_DIR="$AUDIT_BASE/$RUN_ID"
+
+          mkdir -p "$REPORT_DIR"
+          mkdir -p /data/trivy-cache
+
+          echo "REPORT_DIR=$REPORT_DIR" >> $GITHUB_ENV
+
+          echo "Audit base directory: $AUDIT_BASE"
+          echo "This run report directory: $REPORT_DIR"
+
+      - name: Pull Trivy image
+        run: docker pull aquasec/trivy:latest
+
+      - name: Show image list (audit visibility)
+        run: |
+          IMAGE_LIST="/data/docker_image_tags.txt"
+          echo "Images to be scanned:"
+          nl -ba "$IMAGE_LIST"
+
+      - name: Run Trivy scan for all images (Dynamic DB Update)
+        run: |
+          IMAGE_LIST="/data/docker_image_tags.txt"
+          CACHE_DIR="/data/trivy-cache"
+          DB_DIR="$CACHE_DIR/db"
+          
+          if [ -d "$DB_DIR" ] && [ -n "$(find "$DB_DIR" -mtime -7 -print -quit)" ]; then
+            echo "Vulnerability DB is fresh. Skipping update..."
+            SKIP_UPDATE="--skip-db-update"
+          else
+            echo "Vulnerability DB is missing or expired. Updating..."
+            docker run --rm -v "$CACHE_DIR:/root/.cache/trivy" aquasec/trivy:latest image --download-db-only
+            SKIP_UPDATE="--skip-db-update"
+          fi
+
+          while read -r IMAGE || [ -n "$IMAGE" ]; do
+            [ -z "$IMAGE" ] && continue
+
+            SAFE_NAME=$(echo "$IMAGE" | tr '/:' '_')
+            REPORT="$REPORT_DIR/trivy-report_${SAFE_NAME}.txt"
+
+            echo "--------------------------------------------"
+            echo "Scanning image: $IMAGE"
+            echo "--------------------------------------------"
+
+            docker run --rm \
+              -v "$REPORT_DIR:/report" \
+              -v "$CACHE_DIR:/root/.cache/trivy" \
+              -v /var/run/docker.sock:/var/run/docker.sock \
+              aquasec/trivy:latest \
+              image \
+              --severity HIGH,CRITICAL \
+              --ignore-unfixed \
+              $SKIP_UPDATE \
+              --format table \
+              --output "/report/trivy-report_${SAFE_NAME}.txt" \
+              "$IMAGE"
+          done < "$IMAGE_LIST"
+
+      - name: Final Security Summary
+        run: |
+          TOTAL_VULNS=0
+          echo "=================== SECURITY SUMMARY ==================="
+          
+          for REPORT in "$REPORT_DIR"/trivy-report_*.txt; do
+            # Extract the image name/report name
+            IMAGE_NAME=$(basename "$REPORT" | sed 's/trivy-report_//;s/.txt//')
+            
+            # Extract the Total count from the Trivy table
+            # It looks for the "Total: X" line in the report
+            COUNT=$(grep -oE "Total: [0-9]+" "$REPORT" | awk '{sum += $2} END {print sum}')
+            COUNT=${COUNT:-0}
+
+            # ONLY PRINT IF VULNERABILITIES > 0
+            if [ "$COUNT" -gt 0 ]; then
+              printf "FAILED: %-40s | Found: %s\n" "$IMAGE_NAME" "$COUNT"
+              TOTAL_VULNS=$((TOTAL_VULNS + COUNT))
+            fi
+          done
+
+          echo "========================================================"
+          echo "Run Directory: $REPORT_DIR"
+          echo "Final Vulnerability Count: $TOTAL_VULNS"
+          echo "========================================================"
+
+          if [ "$TOTAL_VULNS" -gt 0 ]; then
+            echo "STATUS: REJECTED"
+            exit 1
+          else
+            echo "STATUS: PASSED"
+          fi
